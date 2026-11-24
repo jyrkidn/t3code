@@ -1,6 +1,6 @@
 import { NoteSummary, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -40,7 +40,8 @@ const ListNotesTool = Tool.make("t3_notes_list", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const ReadNoteTool = Tool.make("t3_notes_read", {
   description: `Read a note's markdown and its current version. ${NOTES_SCOPE}`,
@@ -54,7 +55,8 @@ const ReadNoteTool = Tool.make("t3_notes_read", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const CreateNoteTool = Tool.make("t3_notes_create", {
   description: `Create a note in this thread or in its project. With a title and no content it starts as "# <title>". ${NOTES_SCOPE}`,
@@ -79,7 +81,8 @@ const CreateNoteTool = Tool.make("t3_notes_create", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const WriteNoteTool = Tool.make("t3_notes_write", {
   description: `Replace a note's markdown. Pass the version you read: if the user edited the note since, nothing is written and you get a conflict, so read it again, keep their changes, and retry. ${NOTES_SCOPE}`,
@@ -99,7 +102,8 @@ const WriteNoteTool = Tool.make("t3_notes_write", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const NotesToolkit = Toolkit.make(
   ListNotesTool,
