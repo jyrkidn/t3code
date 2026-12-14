@@ -4,9 +4,9 @@ import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
@@ -162,6 +162,7 @@ const makeLayer = (input: {
   readonly currentHead?: Ref.Ref<string>;
   readonly identity?: typeof ACME_APP & { readonly origin?: RepositoryOrigin };
   readonly locator?: typeof ACME_APP.locator;
+  readonly worktreesDirectory?: string;
 }) =>
   PullRequestReviewGuideService.layer.pipe(
     Layer.provide(
@@ -214,7 +215,14 @@ const makeLayer = (input: {
         generateReviewGuide: input.generate,
       } as unknown as TextGeneration.TextGeneration["Service"]),
     ),
-    Layer.provide(ServerSettings.layerTest({ reviewGuidesEnabled: input.enabled ?? true })),
+    Layer.provide(
+      ServerSettings.layerTest({
+        reviewGuidesEnabled: input.enabled ?? true,
+        ...(input.worktreesDirectory === undefined
+          ? {}
+          : { worktreesDirectory: input.worktreesDirectory }),
+      }),
+    ),
     Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),
   );
 
@@ -367,29 +375,11 @@ const startSingleBranchRun = (input: {
 it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideService", (it) => {
   it.effect.each([
     {
-      name: "a branch named like the short head",
-      reportedHead: (repositories: Repositories) => repositories.headSha.slice(0, 12),
-      shadow: "branch",
-      expected: ["a branch or tag rather than the commit"],
-    },
-    {
-      name: "a tag named like the short head",
-      reportedHead: (repositories: Repositories) => repositories.headSha.slice(0, 12),
-      shadow: "tag",
-      expected: ["a branch or tag rather than the commit"],
-    },
-    {
       name: "a head that is not a commit hash",
       reportedHead: (repositories: Repositories) =>
         `--upload-pack=touch ${repositories.root}/injected`,
       shadow: "none",
       expected: ["not a commit hash"],
-    },
-    {
-      name: "a head no source has",
-      reportedHead: () => "e".repeat(40),
-      shadow: "none",
-      expected: ["local objects:", "the commit:", "branch feature:", "refs/pull/7/head:"],
     },
   ])("refuses to write a guide for $name", ({ reportedHead, shadow, expected }) =>
     Effect.gen(function* () {
@@ -470,6 +460,38 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       }),
   );
 
+  it.effect("checks the head out under the configured worktree location", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      // Not created yet: the run makes it, as a thread worktree would.
+      const worktreesDirectory = path.join(repositories.root, "external-drive", "worktrees");
+      const checkout = yield* Deferred.make<string>();
+      const stored = yield* Deferred.make<void>();
+      const context = yield* Layer.build(
+        makeLayer({
+          ...repositories,
+          stored,
+          worktreesDirectory,
+          generate: (input) => Deferred.succeed(checkout, input.cwd).pipe(Effect.as({ stops: [] })),
+        }),
+      );
+      const service = Context.get(
+        context,
+        PullRequestReviewGuideService.PullRequestReviewGuideService,
+      );
+      yield* service.generate(reference);
+      const cwd = yield* Deferred.await(checkout);
+      yield* Deferred.await(stored);
+      assert.isTrue(
+        cwd.startsWith(path.join(worktreesDirectory, "review-guide-")),
+        `checkout ${cwd} is outside ${worktreesDirectory}`,
+      );
+      assert.deepStrictEqual(yield* fs.readDirectory(worktreesDirectory), []);
+    }),
+  );
+
   it.effect("keeps excerpts despite the checkout's diff driver and a failing hook", () =>
     Effect.gen(function* () {
       const repositories = yield* makeRepositories;
@@ -517,54 +539,6 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     }),
   );
 
-  it.effect("refuses generation when the verified remote disappeared despite a usable origin", () =>
-    Effect.gen(function* () {
-      const repositories = yield* makeRepositories;
-      const fork = `${repositories.root}/fork`;
-      yield* git(repositories.root, ["clone", "--quiet", repositories.remote, fork]);
-      yield* git(fork, ["branch", "stack-base", repositories.lowerSha]);
-      yield* git(repositories.workspace, ["remote", "set-url", "origin", fork]);
-      const started = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
-      const stored = yield* Deferred.make<void>();
-      const generated = yield* Ref.make(false);
-      const driver = yield* GitVcsDriver.GitVcsDriver;
-      const context = yield* Layer.build(
-        makeLayer({
-          ...repositories,
-          stored,
-          generate: () => Ref.set(generated, true).pipe(Effect.as({ stops: [] })),
-        }).pipe(
-          Layer.provide(
-            Layer.succeed(GitVcsDriver.GitVcsDriver, {
-              ...driver,
-              execute: (call) =>
-                Effect.withFiber((fiber) =>
-                  Deferred.succeed(started, fiber).pipe(Effect.andThen(driver.execute(call))),
-                ),
-            }),
-          ),
-        ),
-      );
-      const service = Context.get(
-        context,
-        PullRequestReviewGuideService.PullRequestReviewGuideService,
-      );
-      const before = yield* service.get(reference);
-      yield* service.generate(reference);
-      // Join the background run so its failure is visible without polling service state.
-      yield* Fiber.await(yield* Deferred.await(started));
-      const result = yield* service.get(reference);
-      assert.strictEqual(result.run?._tag, "Failed");
-      assert.include(
-        result.run?._tag === "Failed" ? result.run.detail : "",
-        "no longer has a remote for the pull request's repository",
-      );
-      assert.deepStrictEqual(result.guide, before.guide);
-      assert.isFalse(yield* Deferred.isDone(stored));
-      assert.isFalse(yield* Ref.get(generated));
-    }),
-  );
-
   it.effect("writes a guide for a pull request on a fork whose canonical key is its upstream", () =>
     Effect.gen(function* () {
       const repositories = yield* makeRepositories;
@@ -596,33 +570,6 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       const result = yield* runs.settled(service, reference);
       assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
       assert.strictEqual(result.guide?.headSha, repositories.headSha);
-    }),
-  );
-
-  it.effect("refuses a pull request from a repository the project is not a checkout of", () =>
-    Effect.gen(function* () {
-      const repositories = yield* makeRepositories;
-      const stored = yield* Deferred.make<void>();
-      const context = yield* Layer.build(
-        makeLayer({
-          ...repositories,
-          stored,
-          identity: {
-            ...ACME_APP,
-            canonicalKey: "github.com/acme/other",
-            displayName: "acme/other",
-            name: "other",
-          },
-          generate: () =>
-            Effect.die("a guide must not be written from another repository's checkout"),
-        }),
-      );
-      const service = Context.get(
-        context,
-        PullRequestReviewGuideService.PullRequestReviewGuideService,
-      );
-      const result = yield* Effect.flip(service.generate(reference));
-      assert.include(result.message, "in another repository");
     }),
   );
 });

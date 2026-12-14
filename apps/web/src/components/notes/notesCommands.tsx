@@ -1,6 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { NoteScopeInput, NoteSummary, ScopedProjectRef } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 import { NotebookPenIcon, NotebookTextIcon } from "lucide-react";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
@@ -31,6 +32,7 @@ function openNotesPanel(thread: NonNullable<ActiveThread>, noteId: string, tab: 
  * fallback project, and opened in the thread's notes panel when it can be.
  */
 function useCreateScratchNote() {
+  const gt = useGT();
   const createNote = useAtomCommand(notesEnvironment.create, { reportFailure: false });
   return useStableCallback(
     async (input: {
@@ -54,7 +56,7 @@ function useCreateScratchNote() {
               }
             : null;
       if (target === null) {
-        toastManager.add({ type: "info", title: "Open a thread or project to create a note." });
+        toastManager.add({ type: "info", title: gt`Open a thread or project to create a note.` });
         return;
       }
       const result = await createNote({
@@ -65,8 +67,8 @@ function useCreateScratchNote() {
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: "Failed to create note",
-          description: error instanceof Error ? error.message : "Something went wrong.",
+          title: gt`Failed to create note`,
+          description: error instanceof Error ? error.message : gt`Something went wrong.`,
         });
         return;
       }
@@ -75,8 +77,8 @@ function useCreateScratchNote() {
       } else {
         toastManager.add({
           type: "success",
-          title: "Project note created",
-          description: "Find it under Notes in any of the project's threads.",
+          title: gt`Project note created`,
+          description: gt`Find it under Notes in any of the project's threads.`,
         });
       }
     },
@@ -121,6 +123,7 @@ export function useNoteCommandPaletteItems(input: {
   readonly searchGroups: ReadonlyArray<CommandPaletteGroup>;
 } {
   const { activeThread, fallbackProjectRef, iconClassName } = input;
+  const gt = useGT();
   const supported = useEnvironmentSupportsNotes(
     activeThread?.environmentId ?? fallbackProjectRef?.environmentId ?? null,
   );
@@ -149,7 +152,7 @@ export function useNoteCommandPaletteItems(input: {
       kind: "action",
       value: "action:notes-new",
       searchTerms: ["new note", "scratch", "notes", "markdown", "write"],
-      title: "New scratch note",
+      title: gt`New scratch note`,
       icon: <NotebookPenIcon className={iconClassName} />,
       shortcutCommand: "notes.new",
       run: () => createScratchNote({ activeThread, fallbackProjectRef }),
@@ -160,13 +163,13 @@ export function useNoteCommandPaletteItems(input: {
       kind: "action",
       value: "action:notes-toggle",
       searchTerms: ["notes", "scratch", "toggle notes", "panel"],
-      title: "Toggle notes",
+      title: gt`Toggle notes`,
       icon: <NotebookTextIcon className={iconClassName} />,
       shortcutCommand: "notes.toggle",
       run: async () => {
         useRightPanelStore
           .getState()
-          .toggle(scopeThreadRef(activeThread.environmentId, activeThread.id), "notes");
+          .toggleNotes(scopeThreadRef(activeThread.environmentId, activeThread.id));
       },
     });
   }
@@ -176,7 +179,7 @@ export function useNoteCommandPaletteItems(input: {
     value: `note:${note.id}`,
     searchTerms: [note.title, "note"],
     title: note.title,
-    description: tab === "thread" ? "Thread note" : "Project note",
+    description: tab === "thread" ? gt`Thread note` : gt`Project note`,
     icon: <NotebookTextIcon className={iconClassName} />,
     run: async () => {
       if (activeThread !== null) openNotesPanel(activeThread, note.id, tab);
@@ -188,6 +191,6 @@ export function useNoteCommandPaletteItems(input: {
   ];
   return {
     actionItems,
-    searchGroups: items.length > 0 ? [{ value: "notes-search", label: "Notes", items }] : [],
+    searchGroups: items.length > 0 ? [{ value: "notes-search", label: gt`Notes`, items }] : [],
   };
 }
